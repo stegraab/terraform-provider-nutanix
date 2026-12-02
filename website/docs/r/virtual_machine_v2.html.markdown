@@ -248,6 +248,7 @@ The following arguments are supported:
 * `generation_uuid`: (Optional) Generation UUID of the VM. It should be of type UUID.
 * `bios_uuid`: (Optional) BIOS UUID of the VM. It should be of type UUID.
 * `categories`: (Optional) Categories for the VM.
+* `vm_category_update_api`: (Optional) API used to change categories on an existing VM. Defaults to `v4`. Set to `v3` only as a compatibility workaround when Prism rejects the v4 category action. The v3 update resubmits the current VM specification with updated category metadata and requires the configured credentials to access the v3 VM API. It does not change how categories are assigned when a VM is created.
 * `project`: (Optional) Reference to a project.
 * `ownership_info`: Ownership information for the VM.
 * `host`: Reference to the host, the VM is running on.

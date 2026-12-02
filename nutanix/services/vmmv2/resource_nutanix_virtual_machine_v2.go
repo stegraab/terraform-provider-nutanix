@@ -166,6 +166,13 @@ func ResourceNutanixVirtualMachineV2() *schema.Resource {
 				Optional: true,
 				Computed: true,
 			},
+			"vm_category_update_api": {
+				Type:         schema.TypeString,
+				Optional:     true,
+				Default:      "v4",
+				ValidateFunc: validation.StringInSlice([]string{"v4", "v3"}, false),
+				Description:  "API for updating categories on an existing VM. Defaults to v4. The v3 option is a legacy compatibility workaround.",
+			},
 			"categories": {
 				Type:     schema.TypeSet,
 				Optional: true,
@@ -2217,7 +2224,11 @@ func ResourceNutanixVirtualMachineV2Update(ctx context.Context, d *schema.Resour
 		}
 	}
 
-	if d.HasChange("categories") {
+	if d.HasChange("categories") && d.Get("vm_category_update_api") == "v3" {
+		if err := updateVMCategoriesV3(ctx, d, meta.(*conns.Client)); err != nil {
+			return diag.FromErr(err)
+		}
+	} else if d.HasChange("categories") {
 		oldCategories, newCategories := d.GetChange("categories")
 		oldCategoriesList := common.InterfaceToSlice(oldCategories)
 		newCategoriesList := common.InterfaceToSlice(newCategories)
