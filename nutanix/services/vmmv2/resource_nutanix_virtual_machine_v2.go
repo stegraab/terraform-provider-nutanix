@@ -636,6 +636,13 @@ func ResourceNutanixVirtualMachineV2() *schema.Resource {
 				Default:      "ON",
 				ValidateFunc: validation.StringInSlice([]string{"ON", "OFF", "PAUSED", "UNDETERMINED"}, false),
 			},
+			"vm_create_api": {
+				Type:         schema.TypeString,
+				Optional:     true,
+				Default:      "v4",
+				ValidateFunc: validation.StringInSlice([]string{"v4", "v3"}, false),
+				Description:  "API used for VM creation only. Use v3 as an opt-in compatibility workaround for image-backed Windows VMs.",
+			},
 			"wait_for_ip_timeout": {
 				Type:         schema.TypeInt,
 				Optional:     true,
@@ -1383,6 +1390,26 @@ func ResourceNutanixVirtualMachineV2Create(ctx context.Context, d *schema.Resour
 	conn := meta.(*conns.Client).VmmAPI
 	VMConfigMap := resourceDataToMap(d, ResourceNutanixVirtualMachineV2().Schema)
 	body := prepareVMConfigFromMap(VMConfigMap)
+	var uuid *string
+	if d.Get("vm_create_api") == "v3" {
+		if err := createVMUsingV3(ctx, d, meta.(*conns.Client), VMConfigMap, body); err != nil {
+			return diag.FromErr(err)
+		}
+		uuid = utils.StringPtr(d.Id())
+	} else {
+		var createDiags diag.Diagnostics
+		uuid, createDiags = createVMUsingV4(ctx, d, meta, body)
+		if createDiags.HasError() {
+			return createDiags
+		}
+		d.SetId(utils.StringValue(uuid))
+	}
+
+	return finishVMCreate(ctx, d, meta, conn, uuid)
+}
+
+func createVMUsingV4(ctx context.Context, d *schema.ResourceData, meta interface{}, body *config.Vm) (*string, diag.Diagnostics) {
+	conn := meta.(*conns.Client).VmmAPI
 	createVmRequest := import3.CreateVmRequest{
 		Body: body,
 	}
@@ -1393,9 +1420,9 @@ func ResourceNutanixVirtualMachineV2Create(ctx context.Context, d *schema.Resour
 		var errordata map[string]interface{}
 		e := json.Unmarshal([]byte(err.Error()), &errordata)
 		if e != nil {
-			return diag.FromErr(e)
+			return nil, diag.FromErr(e)
 		}
-		return diag.Errorf("error while creating Virtual Machines : %v", e)
+		return nil, diag.Errorf("error while creating Virtual Machines : %v", e)
 	}
 
 	TaskRef := resp.Data.GetValue().(import1.TaskReference)
@@ -1411,7 +1438,7 @@ func ResourceNutanixVirtualMachineV2Create(ctx context.Context, d *schema.Resour
 	}
 
 	if _, errWaitTask := stateConf.WaitForStateContext(ctx); errWaitTask != nil {
-		return diag.Errorf("error waiting for virtual Machine (%s) to create: %s", utils.StringValue(taskUUID), errWaitTask)
+		return nil, diag.Errorf("error waiting for virtual Machine (%s) to create: %s", utils.StringValue(taskUUID), errWaitTask)
 	}
 
 	// Get UUID from TASK API
@@ -1420,7 +1447,7 @@ func ResourceNutanixVirtualMachineV2Create(ctx context.Context, d *schema.Resour
 	}
 	taskResp, err := taskconn.TaskRefAPI.GetTaskById(ctx, &getTaskByIdRequest)
 	if err != nil {
-		return diag.Errorf("error while fetching VM UUID : %v", err)
+		return nil, diag.Errorf("error while fetching VM UUID : %v", err)
 	}
 	taskDetails := taskResp.Data.GetValue().(import2.Task)
 
@@ -1429,10 +1456,12 @@ func ResourceNutanixVirtualMachineV2Create(ctx context.Context, d *schema.Resour
 
 	uuid, err := common.ExtractEntityUUIDFromTask(taskDetails, utils.RelEntityTypeVM, "Virtual Machine")
 	if err != nil {
-		return diag.FromErr(err)
+		return nil, diag.FromErr(err)
 	}
-	d.SetId(utils.StringValue(uuid))
+	return uuid, nil
+}
 
+func finishVMCreate(ctx context.Context, d *schema.ResourceData, meta interface{}, conn *vmm.Client, uuid *string) diag.Diagnostics {
 	powerState := d.Get("power_state").(string)
 
 	switch powerState {

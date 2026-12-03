@@ -2376,11 +2376,8 @@ func expandTemplateGuestCustomizationParams(guestCustomization interface{}) *vmm
 		guestCustomizationData := guestCustomization.([]interface{})[0].(map[string]interface{})
 
 		if config, ok := guestCustomizationData["config"]; ok && len(config.([]interface{})) > 0 {
-			log.Printf("[DEBUG] guestCustomizationParams.Config: %v", config)
 			guestCustomizationParams.Config = expandTemplateGuestCustomizationConfig(config)
 		}
-		aJSON, _ := json.Marshal(guestCustomizationParams)
-		log.Printf("[DEBUG] guestCustomizationParams: %v", string(aJSON))
 
 		return guestCustomizationParams
 	}
@@ -2414,8 +2411,6 @@ func expandTemplateGuestCustomizationConfig(config interface{}) *vmmConfig.OneOf
 			if sysprepScript, ok := sysprepData["sysprep_script"]; ok && len(sysprepScript.([]interface{})) > 0 {
 				sysprepObj.SysprepScript = expandSysprepScript(sysprepScript)
 			}
-			aJSON, _ := json.Marshal(sysprepObj)
-			log.Printf("[DEBUG] sysprep.sysprep_script expanded: %v", string(aJSON))
 			err := guestCustomizationConfig.SetValue(*sysprepObj)
 			if err != nil {
 				log.Printf("[ERROR] Error setting value for sysprep: %v", err)
@@ -2486,8 +2481,6 @@ func expandTemplateGuestCustomizationConfig(config interface{}) *vmmConfig.OneOf
 			}
 		}
 
-		aJSON, _ := json.Marshal(guestCustomizationConfig)
-		log.Printf("[DEBUG] guestCustomizationConfig expanded: %v", string(aJSON))
 		return guestCustomizationConfig
 	}
 	return nil
@@ -2497,12 +2490,8 @@ func expandSysprepScript(sysprepScript interface{}) *vmmConfig.OneOfSysprepSyspr
 	if len(sysprepScript.([]interface{})) > 0 {
 		sysprepScriptObj := vmmConfig.NewOneOfSysprepSysprepScript()
 		sysprepScriptData := sysprepScript.([]interface{})[0].(map[string]interface{})
-		aJSON, _ := json.Marshal(sysprepScriptData)
-		log.Printf("[DEBUG] sysprep.sysprep_script.sysprepScriptData: %s", string(aJSON))
 		if unattendXML, ok := sysprepScriptData["unattend_xml"]; ok && len(unattendXML.([]interface{})) > 0 {
 			unattendXMLObj := expandTemplateUnattendXML(unattendXML)
-			aJSON, _ = json.Marshal(unattendXMLObj)
-			log.Printf("[DEBUG] sysprep.sysprep_script.unattend_xml expanded: %v", string(aJSON))
 			err := sysprepScriptObj.SetValue(*unattendXMLObj)
 			if err != nil {
 				log.Printf("[ERROR] SysprepScript: Error setting value for unattend Xml: %v", err)
@@ -2512,8 +2501,6 @@ func expandSysprepScript(sysprepScript interface{}) *vmmConfig.OneOfSysprepSyspr
 		if customKeyValues, ok := sysprepScriptData["custom_key_values"]; ok && len(customKeyValues.([]interface{})) > 0 {
 			// customKeyValuesObj := vmmConfig.NewCustomKeyValues()
 			customKeyValuesObj := expandTemplateCustomKeyValuesPairs(customKeyValues)
-			aJSON, _ = json.Marshal(customKeyValuesObj)
-			log.Printf("[DEBUG] sysprep.sysprep_script.customKeyValues expanded: %v", string(aJSON))
 			err := sysprepScriptObj.SetValue(*customKeyValuesObj)
 			if err != nil {
 				log.Printf("[ERROR] SysprepScript: Error setting value for custom key values: %v", err)
