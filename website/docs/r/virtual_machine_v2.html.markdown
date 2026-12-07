@@ -15,8 +15,8 @@ Changing the VM's cluster migrates the existing VM and its storage within the
 same Prism Central availability zone. Apply runs Nutanix migration prechecks
 before starting the move. A powered-on VM uses live migration, and a powered-off
 VM stays offline. The current NIC configuration and subnets are retained.
-Apply changes to the host, availability zone, NICs, disks or storage
-configuration separately from the migration. The provider reports a failed
+Explicit disk container changes are passed to Nutanix as storage mappings.
+Apply host, availability zone, NIC and other disk changes separately. The provider reports a failed
 precheck without powering off or replacing the VM.
 
 ## Example

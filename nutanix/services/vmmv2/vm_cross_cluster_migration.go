@@ -3,6 +3,8 @@ package vmmv2
 import (
 	"context"
 	"fmt"
+	"reflect"
+	"sort"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -30,13 +32,23 @@ func migrateVirtualMachine(ctx context.Context, d *schema.ResourceData, client *
 	if vm.Cluster == nil || utils.StringValue(vm.Cluster.ExtId) == "" {
 		return fmt.Errorf("Prism did not return the source cluster for VM %s", d.Id())
 	}
-	if *vm.Cluster.ExtId == *target.ExtId {
-		return nil
-	}
-	for _, field := range []string{"availability_zone", "host", "nics", "disks", "storage_config"} {
+	for _, field := range []string{"availability_zone", "host", "nics", "storage_config"} {
 		if d.HasChange(field) {
 			return fmt.Errorf("cannot change %s together with the VM cluster; apply placement and device changes separately", field)
 		}
+	}
+
+	var mappings []config.StorageContainerMapping
+	if d.HasChange("disks") {
+		before, after := d.GetChange("disks")
+		var err error
+		mappings, err = migrationStorageMappings(expandDisk(before.([]interface{}), nil), expandDisk(after.([]interface{}), nil))
+		if err != nil {
+			return err
+		}
+	}
+	if *vm.Cluster.ExtId == *target.ExtId {
+		return nil
 	}
 
 	zone, err := client.API.LocalAvailabilityZoneID(ctx)
@@ -46,6 +58,13 @@ func migrateVirtualMachine(ctx context.Context, d *schema.ResourceData, client *
 	body, err := virtualMachineMigrationParams(vm, target, zone)
 	if err != nil {
 		return err
+	}
+
+	if len(mappings) > 0 {
+		if body.Overrides == nil {
+			body.Overrides = config.NewVmCrossClusterMigrateOverrides()
+		}
+		body.Overrides.StorageContainersMapping = mappings
 	}
 
 	for _, dryRun := range []bool{true, false} {
@@ -112,4 +131,57 @@ func virtualMachineMigrationParams(vm config.Vm, target *config.ClusterReference
 		body.Overrides.OverrideNicList = vm.Nics
 	}
 	return body, nil
+}
+
+// migrationStorageMappings accepts only edits to the containers of existing disks.
+// Nutanix moves all disks in a source container to the same target container.
+func migrationStorageMappings(before, after []config.Disk) ([]config.StorageContainerMapping, error) {
+	separate := fmt.Errorf("only disk storage container mappings can change together with the VM cluster; apply other disk changes separately")
+	if len(before) != len(after) {
+		return nil, separate
+	}
+	targetBySource := make(map[string]string)
+	for i := range before {
+		source, target := takeMigrationContainer(&before[i]), takeMigrationContainer(&after[i])
+		if !reflect.DeepEqual(before[i], after[i]) {
+			return nil, separate
+		}
+		if source == target || target == "" {
+			continue
+		}
+		if source == "" {
+			return nil, fmt.Errorf("cannot map destination container %s without a source container", target)
+		}
+		if existing := targetBySource[source]; existing != "" && existing != target {
+			return nil, fmt.Errorf("source container %s maps to multiple destinations", source)
+		}
+		targetBySource[source] = target
+	}
+	sources := make([]string, 0, len(targetBySource))
+	for source := range targetBySource {
+		sources = append(sources, source)
+	}
+	sort.Strings(sources)
+	mappings := make([]config.StorageContainerMapping, 0, len(sources))
+	for _, source := range sources {
+		mappings = append(mappings, config.StorageContainerMapping{
+			SourceStorageContainer: &config.VmDiskContainerReference{ExtId: utils.StringPtr(source)},
+			TargetStorageContainer: &config.VmDiskContainerReference{ExtId: utils.StringPtr(targetBySource[source])},
+		})
+	}
+	return mappings, nil
+}
+
+func takeMigrationContainer(disk *config.Disk) string {
+	if disk.BackingInfo == nil {
+		return ""
+	}
+	backing, ok := disk.BackingInfo.GetValue().(config.VmDisk)
+	if !ok || backing.StorageContainer == nil {
+		return ""
+	}
+	id := utils.StringValue(backing.StorageContainer.ExtId)
+	backing.StorageContainer = nil
+	_ = disk.BackingInfo.SetValue(backing)
+	return id
 }

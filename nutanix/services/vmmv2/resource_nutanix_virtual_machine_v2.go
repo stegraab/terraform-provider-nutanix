@@ -1736,7 +1736,7 @@ func ResourceNutanixVirtualMachineV2Update(ctx context.Context, d *schema.Resour
 
 	// now calling different APIs to update the VM
 
-	if d.HasChange("disks") {
+	if d.HasChange("disks") && !d.HasChange("cluster") {
 		oldDisk, newDisk := d.GetChange("disks")
 		newAddedDisk, oldDeletedDisk, updatedDisk := diffConfig(oldDisk.([]interface{}), newDisk.([]interface{}))
 
