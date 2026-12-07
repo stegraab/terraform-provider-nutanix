@@ -49,3 +49,30 @@ func TestVirtualMachineMigrationParams(t *testing.T) {
 		t.Fatal("expected an error for an unknown VM power state")
 	}
 }
+
+func TestMigrationStorageMappings(t *testing.T) {
+	disk := func(container string, size int64) config.Disk {
+		t.Helper()
+		backing := config.NewOneOfDiskBackingInfo()
+		vmDisk := config.NewVmDisk()
+		vmDisk.StorageContainer = &config.VmDiskContainerReference{ExtId: utils.StringPtr(container)}
+		vmDisk.DiskSizeBytes = &size
+		if err := backing.SetValue(*vmDisk); err != nil {
+			t.Fatal(err)
+		}
+		return config.Disk{BackingInfo: backing}
+	}
+	mappings, err := migrationStorageMappings([]config.Disk{disk("source", 100)}, []config.Disk{disk("target", 100)})
+	if err != nil || len(mappings) != 1 || *mappings[0].SourceStorageContainer.ExtId != "source" || *mappings[0].TargetStorageContainer.ExtId != "target" {
+		t.Fatalf("unexpected mappings: %#v, error: %v", mappings, err)
+	}
+	if _, err := migrationStorageMappings([]config.Disk{disk("source", 100)}, []config.Disk{disk("target", 200)}); err == nil {
+		t.Fatal("expected a resize in the migration plan to be rejected")
+	}
+	if _, err := migrationStorageMappings(
+		[]config.Disk{disk("source", 100), disk("source", 200)},
+		[]config.Disk{disk("target-a", 100), disk("target-b", 200)},
+	); err == nil {
+		t.Fatal("expected conflicting destinations for one container to be rejected")
+	}
+}
