@@ -1540,6 +1540,12 @@ func setWaitForIPDefaultsIfUnset(d *schema.ResourceData) error {
 func ResourceNutanixVirtualMachineV2Update(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	conn := meta.(*conns.Client).VmmAPI
 
+	if d.HasChange("cluster") {
+		if err := migrateVirtualMachine(ctx, d, meta.(*conns.Client)); err != nil {
+			return diag.FromErr(err)
+		}
+	}
+
 	// Power Off of VM is required for specific VM update operations.
 	isCpuHotplugEnabled := d.Get("is_cpu_hotplug_enabled").(bool)
 	if checkForHotPlugChanges(d) || (!isCpuHotplugEnabled && d.HasChange("num_sockets")) || checkMemoryAndSocketsDecreased(d) {
@@ -1552,7 +1558,10 @@ func ResourceNutanixVirtualMachineV2Update(ctx context.Context, d *schema.Resour
 	getVmByIdRequest := import3.GetVmByIdRequest{
 		ExtId: utils.StringPtr(d.Id()),
 	}
-	updatedVMResp, _ := conn.VMAPIInstance.GetVmById(ctx, &getVmByIdRequest)
+	updatedVMResp, err := conn.VMAPIInstance.GetVmById(ctx, &getVmByIdRequest)
+	if err != nil {
+		return diag.Errorf("error while fetching VM for update: %v", err)
+	}
 
 	respVM := updatedVMResp.Data.GetValue().(config.Vm)
 
@@ -1634,10 +1643,6 @@ func ResourceNutanixVirtualMachineV2Update(ctx context.Context, d *schema.Resour
 	}
 	if d.HasChange("host") {
 		updateSpec.Host = expandHostReference(d.Get("host"))
-		checkForUpdateParams = true
-	}
-	if d.HasChange("cluster") {
-		updateSpec.Cluster = expandClusterReference(d.Get("cluster"))
 		checkForUpdateParams = true
 	}
 	if d.HasChange("guest_customization") {
@@ -1731,7 +1736,7 @@ func ResourceNutanixVirtualMachineV2Update(ctx context.Context, d *schema.Resour
 
 	// now calling different APIs to update the VM
 
-	if d.HasChange("disks") {
+	if d.HasChange("disks") && !d.HasChange("cluster") {
 		oldDisk, newDisk := d.GetChange("disks")
 		newAddedDisk, oldDeletedDisk, updatedDisk := diffConfig(oldDisk.([]interface{}), newDisk.([]interface{}))
 
@@ -3615,7 +3620,7 @@ func diffConfig(oldValue []interface{}, newValue []interface{}) ([]interface{}, 
 func checkForHotPlugChanges(d *schema.ResourceData) bool {
 	if d.HasChange("num_cores_per_socket") ||
 		d.HasChange("num_threads_per_core") || d.HasChange("cd_roms") || d.HasChange("num_numa_nodes") ||
-		d.HasChange("cluster") || d.HasChange("is_cpu_passthrough_enabled") || d.HasChange("enabled_cpu_features") ||
+		d.HasChange("is_cpu_passthrough_enabled") || d.HasChange("enabled_cpu_features") ||
 		d.HasChange("is_vcpu_hard_pinning_enabled") || d.HasChange("guest_customization") || d.HasChange("guest_tools") ||
 		d.HasChange("serial_ports") || d.HasChange("gpus") || d.HasChange("boot_config") || d.HasChange("is_cpu_hotplug_enabled") {
 		return true

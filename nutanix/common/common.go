@@ -360,9 +360,12 @@ func TaskStateRefreshPrismTaskGroupFunc(ctx context.Context, client *prism.Clien
 
 		v := vresp.Data.GetValue().(prismConfig.Task)
 
-		if getTaskStatus(v.Status) == "CANCELED" || getTaskStatus(v.Status) == "FAILED" {
-			return v, getTaskStatus(v.Status),
-				fmt.Errorf("error_detail: %s, progress_message: %d", utils.StringValue(v.ErrorMessages[0].Message), utils.IntValue(v.ProgressPercentage))
+		if status := getTaskStatus(v.Status); status == "CANCELED" || status == "FAILED" {
+			message := status
+			if len(v.ErrorMessages) > 0 {
+				message = utils.StringValue(v.ErrorMessages[0].Message)
+			}
+			return v, status, fmt.Errorf("error_detail: %s, progress_message: %d", message, utils.IntValue(v.ProgressPercentage))
 		}
 		return v, getTaskStatus(v.Status), nil
 	}
