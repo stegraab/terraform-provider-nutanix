@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"strings"
+	"reflect"
 
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -191,21 +191,19 @@ func ResourceNutanixNetworkSecurityPolicyV2() *schema.Resource {
 													Optional: true,
 													Computed: true,
 												},
+												// Selectors must not inherit state from a different rule at the same list index.
 												"src_subnet": {
 													Type:     schema.TypeList,
 													Optional: true,
-													Computed: true,
 													Elem: &schema.Resource{
 														Schema: map[string]*schema.Schema{
 															"value": {
 																Type:     schema.TypeString,
 																Optional: true,
-																Computed: true,
 															},
 															"prefix_length": {
 																Type:     schema.TypeInt,
 																Optional: true,
-																Computed: true,
 															},
 														},
 													},
@@ -213,18 +211,15 @@ func ResourceNutanixNetworkSecurityPolicyV2() *schema.Resource {
 												"dest_subnet": {
 													Type:     schema.TypeList,
 													Optional: true,
-													Computed: true,
 													Elem: &schema.Resource{
 														Schema: map[string]*schema.Schema{
 															"value": {
 																Type:     schema.TypeString,
 																Optional: true,
-																Computed: true,
 															},
 															"prefix_length": {
 																Type:     schema.TypeInt,
 																Optional: true,
-																Computed: true,
 															},
 														},
 													},
@@ -232,7 +227,6 @@ func ResourceNutanixNetworkSecurityPolicyV2() *schema.Resource {
 												"src_address_group_references": {
 													Type:     schema.TypeList,
 													Optional: true,
-													Computed: true,
 													Elem: &schema.Schema{
 														Type: schema.TypeString,
 													},
@@ -240,7 +234,6 @@ func ResourceNutanixNetworkSecurityPolicyV2() *schema.Resource {
 												"dest_address_group_references": {
 													Type:     schema.TypeList,
 													Optional: true,
-													Computed: true,
 													Elem: &schema.Schema{
 														Type: schema.TypeString,
 													},
@@ -708,23 +701,8 @@ func ResourceNutanixNetworkSecurityPolicyV2Read(ctx context.Context, d *schema.R
 		return diag.FromErr(err)
 	}
 
-	// Prism returns rules in a non-deterministic order and adds an unmanaged
-	// outbound default rule. Keep managed rules in Terraform's order.
-	if len(getResp.Rules) > 0 {
-		remoteRules := managedNetworkSecurityPolicyRules(getResp.Rules)
-		localOperations := expandNetworkSecurityPolicyRule(d, d.Get("rules").([]interface{}))
-
-		if !sameNetworkSecurityPolicyRuleIdentities(localOperations, remoteRules) {
-			log.Printf("[DEBUG] Rules are different. Updating local rules")
-			if err := d.Set("rules", flattenNetworkSecurityPolicyRule(remoteRules)); err != nil {
-				return diag.FromErr(err)
-			}
-		} else {
-			log.Printf("[DEBUG] Rules are same. Preserving local rule order")
-			if err := d.Set("rules", normalizeNetworkSecurityPolicyRuleDefaults(d.Get("rules").([]interface{}))); err != nil {
-				return diag.FromErr(err)
-			}
-		}
+	if err := readNetworkSecurityPolicyRules(d, getResp.Rules); err != nil {
+		return diag.FromErr(err)
 	}
 
 	if err := d.Set("is_ipv6_traffic_allowed", utils.BoolValue(getResp.IsIpv6TrafficAllowed)); err != nil {
@@ -920,34 +898,89 @@ func expandNetworkSecurityPolicyRule(d *schema.ResourceData, pr []interface{}) [
 	return nil
 }
 
+func readNetworkSecurityPolicyRules(d *schema.ResourceData, remote []import1.NetworkSecurityPolicyRule) error {
+	localState := d.Get("rules").([]interface{})
+	local := expandNetworkSecurityPolicyRule(d, localState)
+	for i, entry := range localState {
+		local[i].ExtId = utils.StringPtr(entry.(map[string]interface{})["ext_id"].(string))
+	}
+
+	// Prism may reorder rules. Preserve their state order while using Prism's
+	// current values, including changes to a rule's selectors.
+	ordered := reconcileNetworkSecurityPolicyRules(local, managedNetworkSecurityPolicyRules(remote))
+	return d.Set("rules", flattenNetworkSecurityPolicyRule(ordered))
+}
+
+func reconcileNetworkSecurityPolicyRules(local, remote []import1.NetworkSecurityPolicyRule) []import1.NetworkSecurityPolicyRule {
+	// Match unchanged rules first because an update can carry computed IDs
+	// from prior list positions. Use IDs or descriptions to locate drifted rules.
+	matchers := []func(import1.NetworkSecurityPolicyRule, import1.NetworkSecurityPolicyRule) bool{
+		func(left, right import1.NetworkSecurityPolicyRule) bool {
+			return sameNetworkSecurityPolicyRuleIdentity(left, right) &&
+				utils.StringValue(left.Name) == utils.StringValue(right.Name) &&
+				utils.BoolValue(left.IsLoggingEnabled) == utils.BoolValue(right.IsLoggingEnabled) &&
+				reflect.DeepEqual(networkSecurityPolicyRuleMatchSpec(left.Spec), networkSecurityPolicyRuleMatchSpec(right.Spec))
+		},
+		func(left, right import1.NetworkSecurityPolicyRule) bool {
+			id := utils.StringValue(left.ExtId)
+			return id != "" && id == utils.StringValue(right.ExtId)
+		},
+		sameNetworkSecurityPolicyRuleIdentity,
+	}
+
+	matches := make(map[int]int, len(local))
+	used := make([]bool, len(remote))
+	for _, match := range matchers {
+		for i, previous := range local {
+			if _, found := matches[i]; found {
+				continue
+			}
+			for j, current := range remote {
+				if !used[j] && match(previous, current) {
+					matches[i] = j
+					used[j] = true
+					break
+				}
+			}
+		}
+	}
+
+	ordered := make([]import1.NetworkSecurityPolicyRule, 0, len(remote))
+	for i := range local {
+		if j, found := matches[i]; found {
+			ordered = append(ordered, remote[j])
+		}
+	}
+	for j, current := range remote {
+		if !used[j] {
+			ordered = append(ordered, current)
+		}
+	}
+	return ordered
+}
+
 func sameNetworkSecurityPolicyRuleIdentity(left, right import1.NetworkSecurityPolicyRule) bool {
 	return utils.StringValue(left.Description) == utils.StringValue(right.Description) &&
 		common.FlattenPtrEnum(left.Type) == common.FlattenPtrEnum(right.Type)
 }
 
-func sameNetworkSecurityPolicyRuleIdentities(left, right []import1.NetworkSecurityPolicyRule) bool {
-	if len(left) != len(right) {
-		return false
-	}
-
-	usedRight := make([]bool, len(right))
-	for leftIndex := range left {
-		matched := false
-		for rightIndex := range right {
-			if usedRight[rightIndex] || !sameNetworkSecurityPolicyRuleIdentity(left[leftIndex], right[rightIndex]) {
-				continue
+func networkSecurityPolicyRuleMatchSpec(spec *import1.OneOfNetworkSecurityPolicyRuleSpec) []map[string]interface{} {
+	flattened := flattenOneOfNetworkSecurityPolicyRuleSpec(spec)
+	for _, ruleSpec := range flattened {
+		applications, _ := ruleSpec["application_rule_spec"].([]map[string]interface{})
+		for _, application := range applications {
+			// Prism can omit the false default and return empty selector lists.
+			if allowed, _ := application["is_all_protocol_allowed"].(bool); !allowed {
+				delete(application, "is_all_protocol_allowed")
 			}
-
-			usedRight[rightIndex] = true
-			matched = true
-			break
-		}
-		if !matched {
-			return false
+			for key, value := range application {
+				if slice := reflect.ValueOf(value); slice.Kind() == reflect.Slice && slice.Len() == 0 {
+					delete(application, key)
+				}
+			}
 		}
 	}
-
-	return true
+	return flattened
 }
 
 func managedNetworkSecurityPolicyRules(rules []import1.NetworkSecurityPolicyRule) []import1.NetworkSecurityPolicyRule {
@@ -960,99 +993,6 @@ func managedNetworkSecurityPolicyRules(rules []import1.NetworkSecurityPolicyRule
 		managed = append(managed, rule)
 	}
 	return managed
-}
-
-func normalizeNetworkSecurityPolicyRuleDefaults(pr []interface{}) []interface{} {
-	if len(pr) == 0 {
-		return pr
-	}
-
-	rules := make([]interface{}, 0, len(pr))
-	for _, item := range pr {
-		rule, ok := item.(map[string]interface{})
-		if !ok {
-			rules = append(rules, item)
-			continue
-		}
-
-		ruleCopy := make(map[string]interface{}, len(rule))
-		for key, value := range rule {
-			ruleCopy[key] = value
-		}
-
-		specs, ok := rule["spec"].([]interface{})
-		if ok && len(specs) > 0 {
-			ruleCopy["spec"] = normalizeNetworkSecurityPolicyRuleSpecs(specs)
-		}
-
-		rules = append(rules, ruleCopy)
-	}
-
-	return rules
-}
-
-func normalizeNetworkSecurityPolicyRuleSpecs(pr []interface{}) []interface{} {
-	specs := make([]interface{}, 0, len(pr))
-
-	for _, item := range pr {
-		spec, ok := item.(map[string]interface{})
-		if !ok {
-			specs = append(specs, item)
-			continue
-		}
-
-		specCopy := make(map[string]interface{}, len(spec))
-		for key, value := range spec {
-			specCopy[key] = value
-		}
-
-		appRules, ok := spec["application_rule_spec"].([]interface{})
-		if ok && len(appRules) > 0 {
-			specCopy["application_rule_spec"] = normalizeApplicationRuleDefaults(appRules)
-		}
-
-		specs = append(specs, specCopy)
-	}
-
-	return specs
-}
-
-func normalizeApplicationRuleDefaults(pr []interface{}) []interface{} {
-	appRules := make([]interface{}, 0, len(pr))
-
-	for _, item := range pr {
-		appRule, ok := item.(map[string]interface{})
-		if !ok {
-			appRules = append(appRules, item)
-			continue
-		}
-
-		appRuleCopy := make(map[string]interface{}, len(appRule))
-		for key, value := range appRule {
-			appRuleCopy[key] = value
-		}
-
-		applyDefaultString(appRuleCopy, "secured_group_category_associated_entity_type", "VM")
-		applyDefaultString(appRuleCopy, "src_category_associated_entity_type", "VM")
-		applyDefaultString(appRuleCopy, "dest_category_associated_entity_type", "VM")
-
-		appRules = append(appRules, appRuleCopy)
-	}
-
-	return appRules
-}
-
-func applyDefaultString(target map[string]interface{}, key string, fallback string) {
-	value, ok := target[key]
-	if !ok {
-		target[key] = fallback
-		return
-	}
-
-	stringValue, ok := value.(string)
-	if !ok || strings.TrimSpace(stringValue) == "" {
-		target[key] = fallback
-	}
 }
 
 func expandOneOfNetworkSecurityPolicyRuleSpec(d *schema.ResourceData, basePath string, pr interface{}, ruleType string) *import1.OneOfNetworkSecurityPolicyRuleSpec {
