@@ -742,9 +742,7 @@ func flattenOneOfNetworkSecurityPolicyRuleSpec(pr *import1.OneOfNetworkSecurityP
 
 			intraRuleValue := pr.GetValue().(import1.IntraEntityGroupRuleSpec)
 
-			if intraRuleValue.SecuredGroupCategoryAssociatedEntityType != nil {
-				intra["secured_group_category_associated_entity_type"] = common.FlattenPtrEnum(intraRuleValue.SecuredGroupCategoryAssociatedEntityType)
-			}
+			intra["secured_group_category_associated_entity_type"] = flattenPtrEnumWithDefault(intraRuleValue.SecuredGroupCategoryAssociatedEntityType, "VM")
 			if intraRuleValue.SecuredGroupCategoryReferences != nil {
 				intra["secured_group_category_references"] = intraRuleValue.SecuredGroupCategoryReferences
 			}
