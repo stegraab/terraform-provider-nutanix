@@ -94,8 +94,8 @@ func ResourceNutanixRoutesV2() *schema.Resource {
 							Computed: true,
 							Elem: &schema.Resource{
 								Schema: map[string]*schema.Schema{
-									"ipv4": SchemaForValueRequiredPrefixLength(),
-									"ipv6": SchemaForValueRequiredPrefixLength(),
+									"ipv4": schemaForRouteNextHopFamily(),
+									"ipv6": schemaForRouteNextHopFamily(),
 								},
 							},
 						},
@@ -160,6 +160,13 @@ func ResourceNutanixRoutesV2() *schema.Resource {
 			},
 		},
 	}
+}
+
+func schemaForRouteNextHopFamily() *schema.Schema {
+	family := SchemaForValueRequiredPrefixLength()
+	family.Required = false
+	family.Optional = true
+	return family
 }
 
 func SchemaForValueRequiredPrefixLength() *schema.Schema {
