@@ -180,13 +180,11 @@ func ResourceNutanixVolumeGroupIscsiClientV2Create(ctx context.Context, d *schem
 		body.NumVirtualTargets = utils.IntPtr(numVirtualTargets.(int))
 	}
 	if attachmentSite, ok := d.GetOk("attachment_site"); ok {
-		const two, three = 2, 3
-		attachmentSiteMap := map[string]interface{}{
-			"SECONDARY": two,
-			"PRIMARY":   three,
+		attachmentSiteMap := map[string]volumesClient.VolumeGroupAttachmentSite{
+			"PRIMARY":   volumesClient.VOLUMEGROUPATTACHMENTSITE_PRIMARY,
+			"SECONDARY": volumesClient.VOLUMEGROUPATTACHMENTSITE_SECONDARY,
 		}
-		pInt := attachmentSiteMap[attachmentSite.(string)]
-		p := volumesClient.VolumeGroupAttachmentSite(pInt.(int))
+		p := attachmentSiteMap[attachmentSite.(string)]
 		body.AttachmentSite = &p
 	}
 
