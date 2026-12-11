@@ -2,7 +2,6 @@ package iamv2
 
 import (
 	"context"
-	"log"
 	"time"
 
 	import3 "github.com/nutanix/ntnx-api-golang-clients/iam-go-client/v4/models/iam/v4/authn"
@@ -43,9 +42,10 @@ func DatasourceNutanixUserKeysV2() *schema.Resource {
 				Optional: true,
 			},
 			"keys": {
-				Type:     schema.TypeList,
-				Computed: true,
-				Elem:     DatasourceNutanixUserKeyV2(),
+				Type:      schema.TypeList,
+				Computed:  true,
+				Sensitive: true,
+				Elem:      DatasourceNutanixUserKeyV2(),
 			},
 		},
 	}
@@ -80,7 +80,6 @@ func DataSourceNutanixUserKeysV2Read(ctx context.Context, d *schema.ResourceData
 	}
 	if resp.Data != nil {
 		getResp := resp.Data.GetValue().([]import3.Key)
-		log.Printf("getResp: %v", getResp)
 		if err := d.Set("keys", flattenKeysEntities(getResp)); err != nil {
 			return diag.FromErr(err)
 		}

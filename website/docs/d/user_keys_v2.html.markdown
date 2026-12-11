@@ -70,6 +70,8 @@ The following arguments are supported:
 
 ## Attributes Reference
 
+Terraform treats the entire `keys` result as sensitive because it can contain credentials.
+
 The following attributes are exported:
 
 

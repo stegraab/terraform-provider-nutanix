@@ -115,8 +115,9 @@ func ResourceNutanixUserKeyV2() *schema.Resource {
 				ForceNew: true,
 			},
 			"key_details": {
-				Type:     schema.TypeList,
-				Computed: true,
+				Type:      schema.TypeList,
+				Computed:  true,
+				Sensitive: true,
 				Elem: &schema.Resource{
 					Schema: map[string]*schema.Schema{
 						"api_key_details": {
