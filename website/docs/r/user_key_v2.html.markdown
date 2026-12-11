@@ -88,7 +88,7 @@ The following attributes are exported:
 - `last_updated_time`: - The time when the key was updated.
 - `assigned_to`: - External client to whom the given key is allocated.
 - `last_used_time`: - The time when the key was last used.
-- `key_details`: - Details specific to type of the key.
+- `key_details`: - Details specific to type of the key. Terraform treats this attribute as sensitive.
 
 ## Import
 

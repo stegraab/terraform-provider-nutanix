@@ -1,6 +1,11 @@
 package iamv2
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-go/tfprotov5"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+)
 
 func TestShouldPreserveExistingKeySecret(t *testing.T) {
 	tests := []struct {
@@ -58,4 +63,39 @@ func objectKeyDetails(secret string) interface{} {
 			"secret_key": secret,
 		}},
 	}}
+}
+
+func TestUserKeyCredentialsSensitiveInProviderProtocol(t *testing.T) {
+	provider := &schema.Provider{
+		ResourcesMap: map[string]*schema.Resource{"nutanix_user_key_v2": ResourceNutanixUserKeyV2()},
+		DataSourcesMap: map[string]*schema.Resource{
+			"nutanix_user_key_v2":  DatasourceNutanixUserKeyV2(),
+			"nutanix_user_keys_v2": DatasourceNutanixUserKeysV2(),
+		},
+	}
+	response, err := provider.GRPCProvider().GetProviderSchema(t.Context(), &tfprotov5.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		schema    *tfprotov5.Schema
+		attribute string
+	}{
+		{"resource", response.ResourceSchemas["nutanix_user_key_v2"], "key_details"},
+		{"single data source", response.DataSourceSchemas["nutanix_user_key_v2"], "key_details"},
+		{"list data source", response.DataSourceSchemas["nutanix_user_keys_v2"], "keys"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, attribute := range tc.schema.Block.Attributes {
+				if attribute.Name == tc.attribute {
+					if !attribute.Sensitive {
+						t.Errorf("%s is visible to Terraform as a non-sensitive attribute", tc.attribute)
+					}
+					return
+				}
+			}
+			t.Fatalf("missing protocol attribute %s", tc.attribute)
+		})
+	}
 }
