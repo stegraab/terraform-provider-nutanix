@@ -5,11 +5,67 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/go-cty/cty"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	commonconfig "github.com/nutanix/ntnx-api-golang-clients/vmm-go-client/v4/models/common/v1/config"
 	"github.com/nutanix/ntnx-api-golang-clients/vmm-go-client/v4/models/vmm/v4/ahv/config"
 	"github.com/stretchr/testify/require"
 	"github.com/terraform-providers/terraform-provider-nutanix/utils"
 )
+
+func TestUnitVMCreateNICConnectionDefault(t *testing.T) {
+	t.Parallel()
+	for _, backingField := range []string{"nic_backing_info", "backing_info"} {
+		for _, tc := range []struct {
+			name       string
+			configured cty.Value
+			want       bool
+		}{
+			{name: "omitted", configured: cty.NullVal(cty.Bool), want: true},
+			{name: "false", configured: cty.False, want: false},
+			{name: "true", configured: cty.True, want: true},
+		} {
+			t.Run(backingField+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				resource := ResourceNutanixVirtualMachineV2()
+				backing := map[string]interface{}{"mac_address": "02:00:00:00:00:01"}
+				if !tc.configured.IsNull() {
+					backing["is_connected"] = tc.configured.True()
+				}
+				backingConfig := cty.ObjectVal(map[string]cty.Value{
+					"mac_address":  cty.StringVal(backing["mac_address"].(string)),
+					"is_connected": tc.configured,
+				})
+				if backingField == "nic_backing_info" {
+					backing = map[string]interface{}{"virtual_ethernet_nic": []interface{}{backing}}
+					backingConfig = cty.ObjectVal(map[string]cty.Value{
+						"virtual_ethernet_nic": cty.TupleVal([]cty.Value{backingConfig}),
+					})
+				}
+				resourceData := schema.TestResourceDataRaw(t, resource.Schema, map[string]interface{}{
+					"name": "vm",
+					"nics": []interface{}{map[string]interface{}{backingField: []interface{}{backing}}},
+				})
+				resourceData.SetId("vm")
+				state := resourceData.State()
+				state.RawConfig = cty.ObjectVal(map[string]cty.Value{
+					"nics": cty.TupleVal([]cty.Value{cty.ObjectVal(map[string]cty.Value{
+						backingField: cty.TupleVal([]cty.Value{backingConfig}),
+					})}),
+				})
+				resourceData = resource.Data(state)
+				body := prepareVMConfigFromMap(resourceDataToMap(resourceData, resource.Schema), resourceData)
+				require.Len(t, body.Nics, 1)
+				require.NotNil(t, body.Nics[0].NicBackingInfo)
+				nic, ok := body.Nics[0].NicBackingInfo.GetValue().(config.VirtualEthernetNic)
+				require.True(t, ok)
+				require.NotNil(t, nic.IsConnected)
+				require.Equal(t, tc.want, *nic.IsConnected)
+				require.Equal(t, "02:00:00:00:00:01", utils.StringValue(nic.MacAddress))
+			})
+		}
+	}
+}
 
 func TestUnitExpandAvailabilityZoneReference(t *testing.T) {
 	t.Parallel()

@@ -222,6 +222,10 @@ func hasNonEmptyBlock(m map[string]interface{}, key string) bool {
 }
 
 func expandNic(pr []interface{}, d *schema.ResourceData, basePath string) []config.Nic {
+	return expandNicWithConnectDefault(pr, d, basePath, false)
+}
+
+func expandNicWithConnectDefault(pr []interface{}, d *schema.ResourceData, basePath string, connectByDefault bool) []config.Nic {
 	if len(pr) > 0 {
 		nicList := make([]config.Nic, len(pr))
 
@@ -255,6 +259,9 @@ func expandNic(pr []interface{}, d *schema.ResourceData, basePath string) []conf
 
 				if venRaw, ok := nbi["virtual_ethernet_nic"]; ok && venRaw != nil && len(venRaw.([]interface{})) > 0 {
 					var venOpts *VirtualEthernetNicExpandOpts
+					if connectByDefault {
+						venOpts = &VirtualEthernetNicExpandOpts{}
+					}
 					if d != nil && nicPath != "" {
 						venPath := nicPath + ".nic_backing_info.0.virtual_ethernet_nic.0"
 						legacyPath := nicPath + ".backing_info.0"
@@ -314,6 +321,9 @@ func expandNic(pr []interface{}, d *schema.ResourceData, basePath string) []conf
 				log.Printf("[DEBUG] Expanding legacy backing_info as nic_backing_info")
 				nicBackingInfo := config.NewOneOfNicNicBackingInfo()
 				var venOpts *VirtualEthernetNicExpandOpts
+				if connectByDefault {
+					venOpts = &VirtualEthernetNicExpandOpts{}
+				}
 				if d != nil && nicPath != "" {
 					venPath := nicPath + ".backing_info.0"
 					if common.IsExplicitlySet(d, venPath+".is_connected") {

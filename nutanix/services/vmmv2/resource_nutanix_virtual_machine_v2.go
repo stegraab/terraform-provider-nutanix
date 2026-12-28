@@ -1382,7 +1382,7 @@ func schemaForGuestCustomization() *schema.Schema {
 func ResourceNutanixVirtualMachineV2Create(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	conn := meta.(*conns.Client).VmmAPI
 	VMConfigMap := resourceDataToMap(d, ResourceNutanixVirtualMachineV2().Schema)
-	body := prepareVMConfigFromMap(VMConfigMap)
+	body := prepareVMConfigFromMap(VMConfigMap, d)
 	createVmRequest := import3.CreateVmRequest{
 		Body: body,
 	}
@@ -3829,7 +3829,7 @@ func expandProjectReference(pr []interface{}) *config.ProjectReference {
 	return nil
 }
 
-func prepareVMConfigFromMap(m map[string]interface{}) *config.Vm {
+func prepareVMConfigFromMap(m map[string]interface{}, resourceData *schema.ResourceData) *config.Vm {
 	body := &config.Vm{}
 	if extID, ok := m["ext_id"]; ok {
 		body.ExtId = utils.StringPtr(extID.(string))
@@ -3943,7 +3943,7 @@ func prepareVMConfigFromMap(m map[string]interface{}) *config.Vm {
 		body.CdRoms = expandCdRom(cdroms.([]interface{}))
 	}
 	if nics, ok := m["nics"]; ok {
-		body.Nics = expandNic(nics.([]interface{}), nil, "")
+		body.Nics = expandNicWithConnectDefault(nics.([]interface{}), resourceData, "nics", true)
 	}
 	if gpus, ok := m["gpus"]; ok {
 		body.Gpus = expandGpu(gpus.([]interface{}))
